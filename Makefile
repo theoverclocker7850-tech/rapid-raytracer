@@ -1,4 +1,5 @@
 BARE_METAL ?= 0
+SCENE ?= default
 BARE_LDFLAGS ?= -static
 HEADERS := $(wildcard *.h scenes/*.h studio/*.h)
 SOURCES := main.cpp $(HEADERS) Makefile
@@ -55,4 +56,4 @@ test: $(PROGRAM) $(GEOMETRY_TEST)
 	RAYTRACER="$(PROGRAM)" RUNNER="$(RUNNER)" python3 test.py
 
 benchmark: $(PROGRAM)
-	RAYTRACER="$(PROGRAM)" RUNNER="$(RUNNER)" python3 benchmark.py
+	RAYTRACER="$(PROGRAM)" RUNNER="$(RUNNER)" SCENE="$(SCENE)" python3 benchmark.py
