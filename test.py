@@ -111,7 +111,8 @@ class RendererTests(unittest.TestCase):
     def test_verbose(self):
         args = (73, 47, 4, 2)
         quiet = self.render(*args, "-l")
-        for flags in [("-v", "-l"), ("--legacy", "--verbose"), ("-v",), ("--verbose",)]:
+        for flags in [("-v", "-l"), ("--legacy", "--verbose"), ("-v",), ("--verbose",),
+                      ("-v", "-name", "sky.ppm")]:
             with self.subTest(flags=flags):
                 result = self.render(*flags, *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -120,11 +121,18 @@ class RendererTests(unittest.TestCase):
                     self.assertFalse(list(self.cwd.iterdir()))
                     log = result.stderr
                 else:
-                    self.assert_png_matches("image.png", quiet.stdout)
+                    if "sky.ppm" in flags:
+                        self.assertEqual((self.cwd / "sky.ppm").read_bytes(), quiet.stdout)
+                    else:
+                        self.assert_png_matches("image.png", quiet.stdout)
                     self.assertFalse(result.stderr)
                     log = result.stdout
+                *progress, real, user = log.splitlines()
+                self.assertRegex(real, rb"^real +[0-9]+\.[0-9]{6} s$")
+                self.assertRegex(user, rb"^user +[0-9]+\.[0-9]{6} s$")
+                self.assertGreater(float(real.split()[1]), 0)
                 percentages = []
-                for line in log.splitlines():
+                for line in progress:
                     self.assertRegex(line, rb"^ *[0-9]+% complete +[0-9]+\.[0-9]+ GRays/s$")
                     percent, _, rate, _ = line.split()
                     percentages.append(int(percent[:-1]))
