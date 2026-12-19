@@ -30,6 +30,25 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(sha256(result.stdout).hexdigest(),
                          "6a502c1eb7ad5b0dfe58e3d5225e40d1724dc00bb7cdad2d2c0c062d5602522d")
 
+        selected = self.render("--scene=default", "--legacy", 96, 54, 4, 2)
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(selected.stdout, result.stdout)
+
+    def test_studio_scenes(self):
+        for scene in ("chips",):
+            with self.subTest(scene=scene):
+                reference = self.render("--scene", scene, "-l", 128, 72, 1, 4)
+                self.assertEqual(reference.returncode, 0, reference.stderr)
+                result = self.render(128, 72, 16, 4, "-s", scene, "-name", scene, "-v")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(result.stderr)
+                self.assertIn(b"100% complete", result.stdout)
+                self.assert_png_matches(scene + ".png", reference.stdout)
+                # Check the gold contact fields independently of the encoder.
+                with Image.open(self.cwd / (scene + ".png")) as image:
+                    rgb = zip(*(band.tobytes() for band in image.split()))
+                self.assertGreater(sum(r > 145 and r > b+25 for r, _, b in rgb), 1000)
+
     def assert_png_matches(self, filename, ppm):
         header, width, height, limit, *components = ppm.split()
         self.assertEqual((header, limit), (b"P3", b"255"))
@@ -123,7 +142,7 @@ class RendererTests(unittest.TestCase):
         self.assertIn(b"image.png", result.stderr)
 
     def test_invalid_arguments(self):
-        for args in [("-name",), ("-name", ""), ("-name", "-v"),
+        for args in [("--scene",), ("-s", "unknown"), ("--scene=",), ("-name",), ("-name", ""), ("-name", "-v"),
                      (1,), (1, 1), (0, 1, 1), (1, -1, 1), (1, 1, 0),
                      (1, 1, "2x"), (1, 1, 1, 0), (1, 1, 1, 1, 1), (2**32, 1, 1)]:
             with self.subTest(args=args):

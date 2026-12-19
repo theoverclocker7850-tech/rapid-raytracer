@@ -1,5 +1,5 @@
 #include "image_writer.h"
-#include "scenes/weekend.h"
+#include "scenes/catalog.h"
 
 #include <fstream>
 #include <limits>
@@ -29,9 +29,11 @@ int main(int argc, char* argv[]) {
     int width = 1200, height = 675, threads = 1, samples = 500;
     bool verbose = false;
     bool legacy = false;
+    std::string scene = "default";
     std::string filename = "image.png";
     const char* usage = "Usage: raytracer [OPTIONS] [WIDTH HEIGHT THREADS [SAMPLES_PER_PIXEL]]\n"
                         "Defaults: 1200 675 1 500\n"
+                        "  -s, --scene NAME  Select default (spheres) or chips (Telum II and Spyre).\n"
                         "  -name NAME        Save to NAME.png (default image.png), or specify a .ppm file.\n"
                         "  -l, --legacy      Stream a P3 PPM image to stdout instead of saving PNG.\n"
                         "  -v, --verbose     Report progress and GRays/s on stdout (stderr in legacy mode).\n";
@@ -49,6 +51,18 @@ int main(int argc, char* argv[]) {
         }
         if (arg == "-l" || arg == "--legacy") {
             legacy = true;
+            continue;
+        }
+        if (arg == "--scene" || arg == "-s") {
+            if (++i == argc) {
+                std::cerr << "Expected a scene name.\n" << usage;
+                return 1;
+            }
+            scene = argv[i];
+            continue;
+        }
+        if (arg.compare(0, 8, "--scene=") == 0) {
+            scene = arg.substr(8);
             continue;
         }
         if (arg == "-name") {
@@ -78,7 +92,11 @@ int main(int argc, char* argv[]) {
     cam.samples_per_pixel = samples;
 
     try {
-        weekend::scene world(cam);
+        auto world = make_scene(scene, cam);
+        if (!world) {
+            std::cerr << "Unknown scene '" << scene << "'.\n" << usage;
+            return 1;
+        }
 
         std::ofstream file;
         if (!legacy) {
@@ -92,10 +110,10 @@ int main(int argc, char* argv[]) {
         std::ostream& progress = legacy ? std::cerr : std::cout;
         if (legacy || has_extension(filename, ".ppm")) {
             ppm_writer ppm(image, width, height);
-            cam.render(world, threads, ppm, verbose ? &progress : nullptr);
+            cam.render(*world, threads, ppm, verbose ? &progress : nullptr);
         } else {
             png_writer png(image, width, height);
-            cam.render(world, threads, png, verbose ? &progress : nullptr);
+            cam.render(*world, threads, png, verbose ? &progress : nullptr);
         }
         if (!legacy)
             file.close();
