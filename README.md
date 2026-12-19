@@ -1,7 +1,8 @@
 # Rapid Raytracer
 
-Build with a C++17 compiler and Make. For a 1080p preview with 16 render
-threads and 8 samples per pixel, run
+Build with a C++17 compiler, Make, and the zlib development headers and library
+(`zlib1g-dev` on Debian or Ubuntu). For a 1080p preview with 16 render threads
+and 8 samples per pixel, run
 
 ```sh
 make
@@ -13,15 +14,17 @@ integers. Omitting the sample count uses 500. With no arguments the renderer
 uses the original 1200×675 resolution, one thread, and 500 samples per pixel.
 The maximum ray depth remains 50.
 
-By default the renderer writes a P3 PPM file named `image.ppm` in the current
+By default the renderer writes an 8-bit RGB PNG named `image.png` in the current
 working directory, overwriting any existing file of that name. Use `-name preview`
-to write `preview.ppm`. The `.ppm` extension is optional.
+or `-name preview.png` to write `preview.png`. An explicit `.ppm` extension
+selects P3 PPM file output.
 
-Use `-l` or `--legacy` to stream the image to stdout. This mode ignores
+Use `-l` or `--legacy` to stream P3 PPM to stdout. This mode ignores
 `-name` and leaves file creation to the shell.
 
 ```sh
 ./raytracer -name preview 1920 1080 16 8
+./raytracer -name preview.ppm 1920 1080 16 8
 ./raytracer --legacy 1920 1080 16 8 > redirected.ppm
 ```
 
@@ -32,7 +35,7 @@ checks whether another 5% milestone has passed or a second has elapsed since
 the last report. The final report shows 100% when rendering finishes.
 GRays/s measures billions of rays per second across all workers, including
 camera rays and scattered rays that test the scene. It excludes scene setup
-and the final image write.
+and any output work remaining after the final batch finishes rendering.
 
 The calling thread participates in rendering. Workers dynamically claim rows,
 or smaller batches for short images. Each pixel seeds its own random sequence,
@@ -40,21 +43,38 @@ so changing the thread count leaves the output byte-identical for the same
 executable and settings. The scene uses the original random generator during
 setup. The sampling noise differs from the original renderer.
 
-Workers format PPM data in parallel. The program buffers the image until all
-workers finish and then writes it in pixel order. Allow about 12 bytes per
-pixel for the output buffer (roughly 24 MiB at 1080p).
+Workers convert samples to the same RGB values for both formats. The calling
+thread writes completed batches in pixel order while the other threads keep
+rendering. For PNG, it compresses RGB rows directly with zlib's fastest
+compression setting. No intermediate PPM file or extra worker is needed.
 
 ## Verification
 
-With Python 3 installed, run `make test` for CLI validation, PPM checks, and
-comparisons across thread counts. Run `make benchmark` for 1080p timings with
+With Python 3 and Pillow installed, run `make test` for CLI validation, PNG
+decoding, and pixel comparisons across formats and thread counts.
+Run `make benchmark` for 1080p timings with
 1, 2, 4, 8, and 16 threads. It measures three whole-process runs per count
 at two samples per pixel, with legacy output redirected to the null device. This
 includes scene setup, thread creation, ray tracing, and PPM formatting.
 Speedup is the median one-thread time divided by the median time at each
 thread count. Efficiency is speedup divided by thread count.
 
-### Example results
+### Output format comparison
+
+At 1920×1080 with 16 threads and verbose reporting, these median wall times
+include writing the image to disk. The baseline was the previous PPM-only
+executable. Run order rotated across trials to reduce the effect of host load.
+
+| Samples per pixel | Runs per format | Previous PPM | PNG | Legacy PPM |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 9 | 0.959 s | 0.858 s | 0.900 s |
+| 8 | 3 | 3.907 s | 3.772 s | 4.163 s |
+
+At eight samples per pixel the PNG was 3.65 MB and the PPM was 23.14 MB.
+Decoded RGB values matched exactly. Timings varied between runs, so the
+small differences in wall time may reflect machine load.
+
+### Thread scaling
 
 On the development machine (32 physical Intel cores, GCC 15.2, default
 Makefile flags), `make benchmark` measured these medians before verbose

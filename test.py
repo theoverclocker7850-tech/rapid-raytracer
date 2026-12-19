@@ -1,9 +1,11 @@
-"""Check the CLI, PPM layout, and rendering across worker counts."""
+"""Check the CLI, PNG and PPM output, and rendering across worker counts."""
 
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+from PIL import Image
 
 
 class RendererTests(unittest.TestCase):
@@ -15,6 +17,17 @@ class RendererTests(unittest.TestCase):
     def render(self, *args):
         executable = Path(__file__).resolve().with_name("raytracer")
         return subprocess.run([executable, *map(str, args)], cwd=self.cwd, capture_output=True)
+
+    def assert_png_matches(self, filename, ppm):
+        header, width, height, limit, *components = ppm.split()
+        self.assertEqual((header, limit), (b"P3", b"255"))
+        with Image.open(self.cwd / filename) as image:
+            self.assertEqual(image.format, "PNG")
+            image.verify()
+        with Image.open(self.cwd / filename) as image:
+            self.assertEqual(image.size, (int(width), int(height)))
+            self.assertEqual(image.mode, "RGB")
+            self.assertEqual(image.tobytes(), bytes(map(int, components)))
 
     def test_output(self):
         for width, height in [(1, 1), (2053, 1), (73, 47), (9, 517)]:
@@ -38,14 +51,28 @@ class RendererTests(unittest.TestCase):
         reference = self.render("-l", *args)
         self.assertEqual(reference.returncode, 0, reference.stderr)
         self.assertFalse(list(self.cwd.iterdir()))
-        for flags, filename in [((), "image.ppm"), (("-name", "my scene"), "my scene.ppm"),
-                                (("-name", "sky.ppm"), "sky.ppm")]:
+        for flags, filename in [((), "image.png"), (("-name", "my scene"), "my scene.png"),
+                                (("-name", "sky.png"), "sky.png"), (("-name", "sky.ppm"), "sky.ppm")]:
             with self.subTest(flags=flags):
                 result = self.render(*args, *flags)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse(result.stderr)
                 self.assertFalse(result.stdout)
-                self.assertEqual((self.cwd / filename).read_bytes(), reference.stdout)
+                if filename.endswith(".png"):
+                    self.assert_png_matches(filename, reference.stdout)
+                else:
+                    self.assertEqual((self.cwd / filename).read_bytes(), reference.stdout)
+
+    def test_png_across_batches(self):
+        # Cover split rows, individual pixels, and multiple IDAT chunks.
+        for width, height in [(1, 1), (2053, 1), (1, 513), (400, 300)]:
+            with self.subTest(width=width, height=height):
+                reference = self.render(width, height, 1, 1, "-l")
+                self.assertEqual(reference.returncode, 0, reference.stderr)
+                result = self.render(width, height, 16, 1)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_png_matches("image.png", reference.stdout)
+                self.assertFalse((self.cwd / "image.ppm").exists())
 
     def test_verbose(self):
         args = (73, 47, 4, 2)
@@ -59,7 +86,7 @@ class RendererTests(unittest.TestCase):
                     self.assertFalse(list(self.cwd.iterdir()))
                     log = result.stderr
                 else:
-                    self.assertEqual((self.cwd / "image.ppm").read_bytes(), quiet.stdout)
+                    self.assert_png_matches("image.png", quiet.stdout)
                     self.assertFalse(result.stderr)
                     log = result.stdout
                 percentages = []
@@ -75,13 +102,13 @@ class RendererTests(unittest.TestCase):
     def test_default_samples(self):
         result = self.render(5, 3, 2)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.cwd / "image.ppm").read_bytes(), self.render("-l", 5, 3, 1, 500).stdout)
+        self.assert_png_matches("image.png", self.render("-l", 5, 3, 1, 500).stdout)
 
     def test_output_error(self):
-        (self.cwd / "image.ppm").mkdir()
+        (self.cwd / "image.png").mkdir()
         result = self.render(1, 1, 1, 1)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"image.ppm", result.stderr)
+        self.assertIn(b"image.png", result.stderr)
 
     def test_invalid_arguments(self):
         for args in [("-name",), ("-name", ""), ("-name", "-v"),

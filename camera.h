@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 class camera {
@@ -28,17 +29,32 @@ class camera {
     double defocus_angle = 0;  // Variation angle of rays through each pixel
     double focus_dist = 10;    // Distance from camera lookfrom point to plane of perfect focus
 
-    void render(const hittable& world, int threads, std::ostream& image, std::ostream* log) {
+    template<class Writer>
+    void render(const hittable& world, int threads, Writer& image, std::ostream* log) {
         initialize();
 
         // Claim whole rows dynamically. Split short images into smaller batches
         // so that even a one-row image can keep multiple workers busy.
         const std::size_t pixels = std::size_t(image_width) * image_height;
         const auto batch_size = std::clamp<std::size_t>(pixels / threads / 32, 1, image_width);
-        std::vector<std::string> batches((pixels + batch_size - 1) / batch_size);
+        struct batch {
+            std::string data;
+            std::atomic<bool> ready{false};
+        };
+        std::vector<batch> batches((pixels + batch_size - 1) / batch_size);
         std::atomic<std::size_t> next_batch{0};
         render_progress progress;
-        auto worker = [&] {
+
+        // Only the caller writes. Drain completed batches in pixel order while
+        // the other workers continue tracing, without adding a writer thread.
+        std::size_t next_write = 0;
+        auto write_ready = [&] {
+            while (next_write < batches.size() && batches[next_write].ready.load(std::memory_order_acquire)) {
+                image.write(std::move(batches[next_write].data));
+                ++next_write;
+            }
+        };
+        auto worker = [&](bool writer) {
             while (true) {
                 auto index = next_batch.fetch_add(1, std::memory_order_relaxed);
                 if (index >= batches.size())
@@ -47,9 +63,12 @@ class camera {
                 auto begin = index * batch_size;
                 auto end = std::min(begin + batch_size, pixels);
                 std::uint64_t rays = 0;
-                batches[index] = render_batch(world, begin, end, rays);
+                batches[index].data = render_batch<Writer>(world, begin, end, rays);
+                batches[index].ready.store(true, std::memory_order_release);
                 if (log)
                     progress.update(*log, end - begin, pixels, rays);
+                if (writer)
+                    write_ready();
             }
         };
 
@@ -57,15 +76,13 @@ class camera {
         std::vector<std::future<void>> workers;
         auto worker_count = std::min<std::size_t>(threads, batches.size());
         for (std::size_t i = 1; i < worker_count; ++i)
-            workers.push_back(std::async(std::launch::async, worker));
-        worker();
+            workers.push_back(std::async(std::launch::async, worker, false));
+        worker(true);
         for (auto& task : workers)
             task.get();
 
-        image << "P3\n" << image_width << ' ' << image_height << "\n255\n";
-        for (const auto& batch : batches)
-            image << batch;
-        image.flush();
+        write_ready();
+        image.finish();
     }
 
   private:
@@ -106,10 +123,11 @@ class camera {
         }
     };
 
+    template<class Writer>
     std::string render_batch(const hittable& world, std::size_t begin, std::size_t end,
                              std::uint64_t& rays) const {
         std::string output;
-        output.reserve((end - begin) * 12);  // At most "255 255 255\n" per pixel.
+        output.reserve((end - begin) * Writer::bytes_per_pixel + 1);
         for (auto pixel = begin; pixel < end; ++pixel) {
             int i = pixel % image_width;
             int j = pixel / image_width;
@@ -119,7 +137,7 @@ class camera {
                 ray r = get_ray(i, j);
                 pixel_color += ray_color(r, max_depth, world, rays);
             }
-            write_color(output, pixel_samples_scale * pixel_color);
+            Writer::append(output, i, to_rgb8(pixel_samples_scale * pixel_color));
         }
         return output;
     }
