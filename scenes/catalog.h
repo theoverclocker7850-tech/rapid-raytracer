@@ -2,6 +2,7 @@
 #define SCENES_CATALOG_H
 
 #include "chips.h"
+#include "rack.h"
 #include "weekend.h"
 
 #include <memory>
@@ -14,6 +15,8 @@ inline std::unique_ptr<integrator> make_scene(const std::string& name, camera& c
         return scene_ptr(new weekend::scene(cam));
     if (name == "chips")
         return scene_ptr(new studio::scene(chips::setup(cam)));
+    if (name == "rack")
+        return scene_ptr(new studio::scene(rack::setup(cam)));
     return nullptr;
 }
 

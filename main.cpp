@@ -33,7 +33,7 @@ int main(int argc, char* argv[]) {
     std::string filename = "image.png";
     const char* usage = "Usage: raytracer [OPTIONS] [WIDTH HEIGHT THREADS [SAMPLES_PER_PIXEL]]\n"
                         "Defaults: 1200 675 1 500\n"
-                        "  -s, --scene NAME  Select default (spheres) or chips (Telum II and Spyre).\n"
+                        "  -s, --scene NAME  Select default (spheres), chips (Telum II and Spyre), or rack (z17).\n"
                         "  -name NAME        Save to NAME.png (default image.png), or specify a .ppm file.\n"
                         "  -l, --legacy      Stream a P3 PPM image to stdout instead of saving PNG.\n"
                         "  -v, --verbose     Report progress and GRays/s on stdout (stderr in legacy mode).\n";

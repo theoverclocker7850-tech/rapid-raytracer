@@ -35,7 +35,7 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(selected.stdout, result.stdout)
 
     def test_studio_scenes(self):
-        for scene in ("chips",):
+        for scene in ("chips", "rack"):
             with self.subTest(scene=scene):
                 reference = self.render("--scene", scene, "-l", 128, 72, 1, 4)
                 self.assertEqual(reference.returncode, 0, reference.stderr)
@@ -44,10 +44,13 @@ class RendererTests(unittest.TestCase):
                 self.assertFalse(result.stderr)
                 self.assertIn(b"100% complete", result.stdout)
                 self.assert_png_matches(scene + ".png", reference.stdout)
-                # Check the gold contact fields independently of the encoder.
+                # Check the gold contact fields and blue door insets independently of the encoder.
                 with Image.open(self.cwd / (scene + ".png")) as image:
                     rgb = zip(*(band.tobytes() for band in image.split()))
-                self.assertGreater(sum(r > 145 and r > b+25 for r, _, b in rgb), 1000)
+                if scene == "chips":
+                    self.assertGreater(sum(r > 145 and r > b+25 for r, _, b in rgb), 1000)
+                else:
+                    self.assertGreater(sum(b > 100 and b > r+45 for r, _, b in rgb), 12)
 
     def assert_png_matches(self, filename, ppm):
         header, width, height, limit, *components = ppm.split()
