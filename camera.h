@@ -7,8 +7,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cstdio>
 #include <future>
+#include <iomanip>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -28,7 +28,7 @@ class camera {
     double defocus_angle = 0;  // Variation angle of rays through each pixel
     double focus_dist = 10;    // Distance from camera lookfrom point to plane of perfect focus
 
-    void render(const hittable& world, int threads = 1, bool verbose = false) {
+    void render(const hittable& world, int threads, std::ostream& image, std::ostream* log) {
         initialize();
 
         // Claim whole rows dynamically. Split short images into smaller batches
@@ -48,8 +48,8 @@ class camera {
                 auto end = std::min(begin + batch_size, pixels);
                 std::uint64_t rays = 0;
                 batches[index] = render_batch(world, begin, end, rays);
-                if (verbose)
-                    progress.update(end - begin, pixels, rays);
+                if (log)
+                    progress.update(*log, end - begin, pixels, rays);
             }
         };
 
@@ -62,10 +62,10 @@ class camera {
         for (auto& task : workers)
             task.get();
 
-        std::cout << "P3\n" << image_width << ' ' << image_height << "\n255\n";
+        image << "P3\n" << image_width << ' ' << image_height << "\n255\n";
         for (const auto& batch : batches)
-            std::cout << batch;
-        std::cout.flush();
+            image << batch;
+        image.flush();
     }
 
   private:
@@ -88,7 +88,7 @@ class camera {
         std::uint64_t rays = 0;
         int next_percent = 5;
 
-        void update(std::size_t count, std::size_t total, std::uint64_t batch_rays) {
+        void update(std::ostream& log, std::size_t count, std::size_t total, std::uint64_t batch_rays) {
             std::lock_guard<std::mutex> lock(mutex);
             completed += count;
             rays += batch_rays;
@@ -99,7 +99,8 @@ class camera {
 
             const double seconds = std::chrono::duration<double>(now - start).count();
             const double rate = seconds > 0 ? rays / seconds / 1e9 : 0;
-            std::fprintf(stderr, "%3d%% complete  %.6f GRays/s\n", percent, rate);
+            log << std::setw(3) << percent << "% complete  " << std::fixed
+                << std::setprecision(6) << rate << " GRays/s\n" << std::flush;
             last_report = now;
             next_percent = (percent / 5 + 1) * 5;
         }

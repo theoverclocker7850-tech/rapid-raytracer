@@ -7,6 +7,8 @@
 #include "sphere.h"
 
 #include <charconv>
+#include <fstream>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -30,9 +32,13 @@ color scene_color(double min = 0) {
 int main(int argc, char* argv[]) {
     int width = 1200, height = 675, threads = 1, samples = 500;
     bool verbose = false;
-    const char* usage = "Usage: raytracer [-v|--verbose] [WIDTH HEIGHT THREADS [SAMPLES_PER_PIXEL]]\n"
+    bool legacy = false;
+    std::string filename = "image.ppm";
+    const char* usage = "Usage: raytracer [OPTIONS] [WIDTH HEIGHT THREADS [SAMPLES_PER_PIXEL]]\n"
                         "Defaults: 1200 675 1 500\n"
-                        "  -v, --verbose  Report progress and billions of rays per second to stderr.\n";
+                        "  -name NAME     Save to NAME.ppm (default image.ppm).\n"
+                        "  -l, --legacy   Write the image to stdout instead of a file.\n"
+                        "  -v, --verbose  Report progress and GRays/s on stdout (stderr in legacy mode).\n";
     int* values[] = {&width, &height, &threads, &samples};
     int count = 0;
     for (int i = 1; i < argc; ++i) {
@@ -43,6 +49,20 @@ int main(int argc, char* argv[]) {
         }
         if (arg == "-v" || arg == "--verbose") {
             verbose = true;
+            continue;
+        }
+        if (arg == "-l" || arg == "--legacy") {
+            legacy = true;
+            continue;
+        }
+        if (arg == "-name") {
+            if (++i == argc || !argv[i][0] || argv[i][0] == '-') {
+                std::cerr << "Expected a name after -name.\n" << usage;
+                return 1;
+            }
+            filename = argv[i];
+            if (filename.size() < 4 || filename.compare(filename.size() - 4, 4, ".ppm") != 0)
+                filename += ".ppm";
             continue;
         }
         if (count == 4 || !positive_int(arg, *values[count])) {
@@ -113,9 +133,24 @@ int main(int argc, char* argv[]) {
     cam.defocus_angle = 0.6;
     cam.focus_dist    = 10.0;
 
+    std::ofstream file;
+    if (!legacy) {
+        file.open(filename, std::ios::binary);
+        if (!file) {
+            std::cerr << "Cannot open " << filename << " for writing.\n";
+            return 1;
+        }
+    }
+    std::ostream& image = legacy ? std::cout : file;
+    std::ostream& progress = legacy ? std::cerr : std::cout;
     try {
-        std::cout.exceptions(std::ios::badbit | std::ios::failbit);
-        cam.render(world, threads, verbose);
+        cam.render(world, threads, image, verbose ? &progress : nullptr);
+        if (!legacy)
+            file.close();
+        if (!image) {
+            std::cerr << "Failed to write " << (legacy ? "stdout" : filename) << ".\n";
+            return 1;
+        }
     } catch (const std::exception& e) {
         std::cerr << "Render failed: " << e.what() << '\n';
         return 1;

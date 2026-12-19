@@ -11,7 +11,7 @@ for trial in range(3):
     for n in threads if trial % 2 == 0 else reversed(threads):
         start = perf_counter()
         subprocess.run(
-            ["./raytracer", "1920", "1080", str(n), "2"],
+            ["./raytracer", "--legacy", "1920", "1080", str(n), "2"],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True,
         )
         times[n].append(perf_counter() - start)
