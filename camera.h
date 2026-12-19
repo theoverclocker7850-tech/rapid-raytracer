@@ -1,8 +1,9 @@
 #ifndef CAMERA_H
 #define CAMERA_H
 
-#include "hittable.h"
-#include "material.h"
+#include "color.h"
+#include "ray.h"
+#include "sampling.h"
 
 #include <algorithm>
 #include <atomic>
@@ -16,12 +17,19 @@
 #include <utility>
 #include <vector>
 
+// A scene supplies its light transport model. The camera owns sampling and scheduling.
+class integrator {
+  public:
+    virtual ~integrator() = default;
+    virtual color radiance(const ray& r, const sample_stream&, std::uint64_t& rays) const = 0;
+};
+
 class camera {
   public:
     int    image_width       = 100;
     int    image_height      = 100;
     int    samples_per_pixel = 10;
-    int    max_depth         = 10;
+    bool stratified = false;
 
     double vfov = 90;  // Vertical field of view in degrees.
     point3 lookfrom = point3(0,0,0);
@@ -32,7 +40,7 @@ class camera {
     double focus_dist = 10;    // Distance to the focal plane.
 
     template<class Writer>
-    void render(const hittable& world, int threads, Writer& image, std::ostream* log) {
+    void render(const integrator& world, int threads, Writer& image, std::ostream* log) {
         initialize();
 
         if (std::size_t(image_width) > std::numeric_limits<std::size_t>::max() / image_height)
@@ -125,7 +133,7 @@ class camera {
     };
 
     template<class Writer>
-    std::string render_batch(const hittable& world, std::size_t begin, std::size_t end,
+    std::string render_batch(const integrator& world, std::size_t begin, std::size_t end,
                              std::uint64_t& rays) const {
         std::string output;
         output.reserve((end - begin) * Writer::bytes_per_pixel + 1);
@@ -135,8 +143,10 @@ class camera {
             random_state() = pixel;
             color pixel_color(0,0,0);
             for (int sample = 0; sample < samples_per_pixel; ++sample) {
-                ray r = get_ray(i, j);
-                pixel_color += ray_color(r, max_depth, world, rays);
+                const auto stream = stratified ? sample_stream(pixel, sample, samples_per_pixel)
+                                               : sample_stream();
+                const auto offset = stream.square() - vec3(0.5,0.5,0);
+                pixel_color += world.radiance(get_ray(i, j, offset), stream, rays);
             }
             Writer::append(output, i, to_rgb8(pixel_samples_scale * pixel_color));
         }
@@ -170,9 +180,8 @@ class camera {
         defocus_disk_v = v * defocus_radius;
     }
 
-    ray get_ray(int i, int j) const {
+    ray get_ray(int i, int j, const vec3& offset) const {
         // Jitter the focal point within the pixel and the origin within the aperture.
-        auto offset = vec3::random_xy(-0.5, 0.5);
         auto pixel_sample = pixel00_loc
                           + ((i + offset.x()) * pixel_delta_u)
                           + ((j + offset.y()) * pixel_delta_v);
@@ -187,27 +196,6 @@ class camera {
         auto p = random_in_unit_disk();
         return center + (p[0] * defocus_disk_u) + (p[1] * defocus_disk_v);
     }
-
-    color ray_color(const ray& r, int depth, const hittable& world, std::uint64_t& rays) const {
-        if (depth <= 0)
-            return color(0,0,0);
-        ++rays;  // Count only rays that test the scene.
-        hit_record rec;
-
-        // Skip intersections at the surface that launched the ray.
-        if (world.hit(r, interval(0.001, infinity), rec)) {
-            ray scattered;
-            color attenuation;
-            if (rec.mat->scatter(r, rec, attenuation, scattered))
-                return attenuation * ray_color(scattered, depth-1, world, rays);
-            return color(0,0,0);
-        }
-
-        vec3 unit_direction = unit_vector(r.direction());
-        auto a = 0.5*(unit_direction.y() + 1.0);
-        return (1.0-a)*color(1.0, 1.0, 1.0) + a*color(0.5, 0.7, 1.0);
-    }
-
 };
 
 #endif
