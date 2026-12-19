@@ -1,11 +1,9 @@
 #ifndef HITTABLE_LIST_H
 #define HITTABLE_LIST_H
 
-#include "rtweekend.h"
 #include "hittable.h"
 
 #include <vector>
-
 
 class hittable_list : public hittable {
   public:
@@ -25,6 +23,7 @@ class hittable_list : public hittable {
         bool hit_anything = false;
         auto closest_so_far = ray_t.max;
 
+        // Tighten the upper bound after each hit to keep only the nearest one.
         for (const auto& object : objects) {
             if (object->hit(r, interval(ray_t.min, closest_so_far), temp_rec)) {
                 hit_anything = true;

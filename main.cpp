@@ -7,31 +7,65 @@
 #include "material.h"
 #include "sphere.h"
 
-#include <charconv>
+#include <array>
 #include <fstream>
+#include <limits>
+#include <random>
 #include <string>
-#include <string_view>
 
 namespace {
-bool positive_int(std::string_view arg, int& value) {
-    const auto end = arg.data() + arg.size();
-    const auto result = std::from_chars(arg.data(), end, value);
-    return result.ec == std::errc{} && result.ptr == end && value > 0;
+bool positive_int(const std::string& arg, int& value) {
+    int n = 0;
+    for (char c : arg) {
+        if (c < '0' || c > '9')
+            return false;
+        int digit = c - '0';
+        if (n > (std::numeric_limits<int>::max() - digit) / 10)
+            return false;
+        n = n * 10 + digit;
+    }
+    value = n;
+    return n > 0;
 }
 
-bool has_extension(std::string_view name, std::string_view extension) {
+bool has_extension(const std::string& name, const std::string& extension) {
     return name.size() >= extension.size() && name.substr(name.size() - extension.size()) == extension;
 }
 
-// Keep the original scene's random sequence separate from path sampling.
-double scene_random() {
-    return std::rand() / (RAND_MAX + 1.0);
-}
+// Reproduce the original glibc rand() scene even when the target uses another libc.
+class scene_rng {
+  public:
+    scene_rng() {
+        std::minstd_rand0 seed(1);
+        state[0] = 1;
+        for (std::size_t i = 1; i < state.size(); ++i)
+            state[i] = seed();
+        // Discard ten passes through the state before placing spheres.
+        for (std::size_t i = 0; i < 10 * state.size(); ++i)
+            next();
+    }
 
-color scene_color(double min = 0) {
-    auto component = [min] { return min + (1 - min) * scene_random(); };
-    return color(component(), component(), component());
-}
+    double next() {
+        // Add the values 31 and 3 draws back, wrapping at 32 bits.
+        const auto previous = (index + state.size() - 3) % state.size();
+        state[index] += state[previous];
+        const auto value = state[index] >> 1;
+        index = (index + 1) % state.size();
+        return value * (1.0 / (1ULL << 31));
+    }
+
+    color albedo(double min = 0) {
+        auto component = [&] { return min + (1 - min) * next(); };
+        // Separate draws preserve the original blue, green, red sampling order.
+        const double blue = component();
+        const double green = component();
+        return color(component(), green, blue);
+    }
+
+  private:
+    std::array<std::uint32_t, 31> state;
+    std::size_t index = 3;
+};
 }
 
 int main(int argc, char* argv[]) {
@@ -47,7 +81,7 @@ int main(int argc, char* argv[]) {
     int* values[] = {&width, &height, &threads, &samples};
     int count = 0;
     for (int i = 1; i < argc; ++i) {
-        std::string_view arg = argv[i];
+        const std::string arg = argv[i];
         if (arg == "--help") {
             std::cout << usage;
             return 0;
@@ -86,30 +120,27 @@ int main(int argc, char* argv[]) {
     auto ground_material = make_shared<lambertian>(color(0.5, 0.5, 0.5));
     world.add(make_shared<sphere>(point3(0,-1000,0), 1000, ground_material));
 
+    scene_rng scene;
     for (int a = -11; a < 11; a++) {
         for (int b = -11; b < 11; b++) {
-            auto choose_mat = scene_random();
-            point3 center(a + 0.9*scene_random(), 0.2, b + 0.9*scene_random());
+            const auto choose_mat = scene.next();
+            const double z = b + 0.9 * scene.next();
+            const point3 center(a + 0.9 * scene.next(), 0.2, z);
 
+            // Keep the small spheres clear of the large metal sphere.
             if ((center - point3(4, 0.2, 0)).length() > 0.9) {
                 shared_ptr<material> sphere_material;
 
                 if (choose_mat < 0.8) {
-                    // diffuse
-                    auto albedo = scene_color() * scene_color();
-                    sphere_material = make_shared<lambertian>(albedo);
-                    world.add(make_shared<sphere>(center, 0.2, sphere_material));
+                    const auto tint = scene.albedo();
+                    sphere_material = make_shared<lambertian>(tint * scene.albedo());
                 } else if (choose_mat < 0.95) {
-                    // metal
-                    auto albedo = scene_color(0.5);
-                    auto fuzz = 0.5 * scene_random();
-                    sphere_material = make_shared<metal>(albedo, fuzz);
-                    world.add(make_shared<sphere>(center, 0.2, sphere_material));
+                    const auto albedo = scene.albedo(0.5);
+                    sphere_material = make_shared<metal>(albedo, 0.5 * scene.next());
                 } else {
-                    // glass
                     sphere_material = make_shared<dielectric>(1.5);
-                    world.add(make_shared<sphere>(center, 0.2, sphere_material));
                 }
+                world.add(make_shared<sphere>(center, 0.2, sphere_material));
             }
         }
     }

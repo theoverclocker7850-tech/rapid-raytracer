@@ -1,5 +1,6 @@
 """Check the CLI, PNG and PPM output, and rendering across worker counts."""
 
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +18,13 @@ class RendererTests(unittest.TestCase):
     def render(self, *args):
         executable = Path(__file__).resolve().with_name("raytracer")
         return subprocess.run([executable, *map(str, args)], cwd=self.cwd, capture_output=True)
+
+    def test_reference_render(self):
+        # The original x86-64 render fixes the scene and random sample order.
+        result = self.render("--legacy", 96, 54, 4, 2)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sha256(result.stdout).hexdigest(),
+                         "6a502c1eb7ad5b0dfe58e3d5225e40d1724dc00bb7cdad2d2c0c062d5602522d")
 
     def assert_png_matches(self, filename, ppm):
         header, width, height, limit, *components = ppm.split()

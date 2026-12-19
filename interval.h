@@ -1,11 +1,13 @@
 #ifndef INTERVAL_H
 #define INTERVAL_H
 
+#include "rtweekend.h"
+
 class interval {
   public:
     double min, max;
 
-    interval() : min(+infinity), max(-infinity) {} // Default interval is empty
+    interval() : min(+infinity), max(-infinity) {}  // Reversed bounds represent an empty range.
 
     interval(double min, double max) : min(min), max(max) {}
 
@@ -21,7 +23,7 @@ class interval {
         return min < x && x < max;
     }
 
-     double clamp(double x) const {
+    double clamp(double x) const {
         if (x < min) return min;
         if (x > max) return max;
         return x;

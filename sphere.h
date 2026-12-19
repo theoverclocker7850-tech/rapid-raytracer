@@ -1,7 +1,6 @@
 #ifndef SPHERE_H
 #define SPHERE_H
 
-#include "rtweekend.h"
 #include "hittable.h"
 
 class sphere : public hittable {
@@ -21,7 +20,7 @@ class sphere : public hittable {
 
         auto sqrtd = std::sqrt(discriminant);
 
-        // Find the nearest root that lies in the acceptable range.
+        // A ray starting inside the sphere can only reach the farther root.
         auto root = (h - sqrtd) / a;
         if (!ray_t.surrounds(root)) {
             root = (h + sqrtd) / a;

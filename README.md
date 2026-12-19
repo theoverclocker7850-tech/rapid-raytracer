@@ -37,11 +37,12 @@ GRays/s measures billions of rays per second across all workers, including
 camera rays and scattered rays that test the scene. It excludes scene setup
 and any output work remaining after the final batch finishes rendering.
 
-The calling thread participates in rendering. Workers dynamically claim rows,
-or smaller batches for short images. Each pixel seeds its own random sequence,
-so changing the thread count leaves the output byte-identical for the same
-executable and settings. The scene uses the original random generator during
-setup. The sampling noise differs from the original renderer.
+The calling thread participates in rendering. Workers claim rows dynamically
+and split short images into smaller batches. Each pixel seeds its own random
+sequence, so changing the thread count leaves the image byte-identical for the
+same executable and settings. Scene setup reproduces the original x86-64
+scene with fixed-width arithmetic. Explicit sampling order keeps compiler
+argument evaluation order from changing the scene or the ray paths.
 
 Workers convert samples to the same RGB values for both formats. The calling
 thread writes completed batches in pixel order while the other threads keep
