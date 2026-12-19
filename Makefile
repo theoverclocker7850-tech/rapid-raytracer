@@ -1,6 +1,7 @@
 BARE_METAL ?= 0
 BARE_LDFLAGS ?= -static
-SOURCES := main.cpp $(wildcard *.h) Makefile
+HEADERS := $(wildcard *.h scenes/*.h studio/*.h)
+SOURCES := main.cpp $(HEADERS) Makefile
 
 # GCC calls the Linux ppc64le target powerpc64le in its target triple.
 TRIPLE := $(shell $(CXX) -dumpmachine)
@@ -27,7 +28,9 @@ STANDARD := $(BUILD_DIR)/raytracer
 PORTABLE := $(BUILD_DIR)/raytracer-bare-metal
 PROGRAM := $(if $(filter 1,$(BARE_METAL)),$(PORTABLE),$(STANDARD))
 BARE_ARCH ?= $(BASE_$(CPU))
-BARE_CXXFLAGS = $(filter-out -march=% -mtune=% -mcpu=%,$(CXXFLAGS))
+STANDARD_FLAGS = $(CXXFLAGS) -std=c++17
+BARE_CXXFLAGS = $(filter-out -march=% -mtune=% -mcpu=%,$(CXXFLAGS)) $(BARE_ARCH) -std=c++11 -DBARE_METAL_LINUX
+GEOMETRY_TEST := $(PROGRAM)-geometry-test
 
 .PHONY: all bare-metal test benchmark
 all: $(PROGRAM)
@@ -35,14 +38,20 @@ bare-metal: $(PORTABLE)
 
 $(STANDARD): $(SOURCES)
 	@mkdir -p $(@D)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -pthread main.cpp $(LDFLAGS) $(LDLIBS) -lz -o $@
+	$(CXX) $(CPPFLAGS) $(STANDARD_FLAGS) -pthread main.cpp $(LDFLAGS) $(LDLIBS) -lz -o $@
 
 $(PORTABLE): $(SOURCES)
 	@mkdir -p $(@D)
-	$(CXX) $(CPPFLAGS) $(BARE_CXXFLAGS) $(BARE_ARCH) -std=c++11 -DBARE_METAL_LINUX \
+	$(CXX) $(CPPFLAGS) $(BARE_CXXFLAGS) \
 		-pthread main.cpp $(LDFLAGS) $(BARE_LDFLAGS) $(LDLIBS) -o $@
 
-test: $(PROGRAM)
+$(GEOMETRY_TEST): tests/geometry.cpp $(HEADERS) Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(if $(filter 1,$(BARE_METAL)),$(BARE_CXXFLAGS),$(STANDARD_FLAGS)) \
+		-pthread $< $(LDFLAGS) $(if $(filter 1,$(BARE_METAL)),$(BARE_LDFLAGS)) $(LDLIBS) -o $@
+
+test: $(PROGRAM) $(GEOMETRY_TEST)
+	$(RUNNER) $(GEOMETRY_TEST)
 	RAYTRACER="$(PROGRAM)" RUNNER="$(RUNNER)" python3 test.py
 
 benchmark: $(PROGRAM)

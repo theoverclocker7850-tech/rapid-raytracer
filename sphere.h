@@ -1,12 +1,20 @@
 #ifndef SPHERE_H
 #define SPHERE_H
 
+#include "bounds.h"
 #include "hittable.h"
 
-class sphere : public hittable {
+class sphere final : public hittable {
   public:
     sphere(const point3& center, double radius, shared_ptr<material> mat)
       : center(center), radius(std::fmax(0,radius)), mat(mat) {}
+
+    bounds bounding_box() const {
+        const vec3 extent(radius, radius, radius);
+        return bounds(center-extent, center+extent);
+    }
+
+    point3 centroid() const { return center; }
 
     bool hit(const ray& r, interval ray_t, hit_record& rec) const override {
         vec3 oc = center - r.origin();
