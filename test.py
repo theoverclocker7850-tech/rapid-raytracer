@@ -1,8 +1,9 @@
-"""Check the CLI, PNG and PPM output, and rendering across worker counts."""
+"""Exercise the same renderer through a native process or an emulator."""
 
 from hashlib import sha256
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ import unittest
 from PIL import Image
 
 EXECUTABLE = Path(os.environ.get("RAYTRACER", Path(__file__).with_name("raytracer"))).resolve()
+RUNNER = shlex.split(os.environ.get("RUNNER", ""))
 
 
 class RendererTests(unittest.TestCase):
@@ -19,7 +21,7 @@ class RendererTests(unittest.TestCase):
         self.cwd = Path(workspace.name)
 
     def render(self, *args):
-        return subprocess.run([EXECUTABLE, *map(str, args)], cwd=self.cwd, capture_output=True)
+        return subprocess.run([*RUNNER, EXECUTABLE, *map(str, args)], cwd=self.cwd, capture_output=True)
 
     def test_reference_render(self):
         # The original x86-64 render fixes the scene and random sample order.

@@ -66,6 +66,8 @@ executable untouched. Copy just `raytracer-bare-metal` to the target machine.
 - Build with a Linux C++11 toolchain that provides static C and C++ runtimes
   and POSIX threads. The binary is statically linked by default. Neither
   building nor running it requires zlib, Python, or Pillow.
+- The build uses the target CPU baselines below. The compiler and its
+  libraries must also support the deployment CPU and Linux kernel.
 - The CLI, threading, and output formats are the same. PNG files use
   uncompressed DEFLATE blocks to avoid a zlib dependency. A 1080p PNG takes
   about 6.2 MB. The RGB values retain the same 8-bit precision.
@@ -74,12 +76,72 @@ If your toolchain only provides shared runtimes, use
 `make -B bare-metal BARE_LDFLAGS=`. That executable requires the matching
 shared libraries on the target.
 
+## Linux architectures
+
+| Target | Example compiler | Portable CPU baseline |
+| --- | --- | --- |
+| x86-64 | `x86_64-linux-gnu-g++` | x86-64 |
+| ppc64le | `powerpc64le-linux-gnu-g++` | POWER8, little-endian |
+| AArch64 | `aarch64-linux-gnu-g++` | Armv8-A |
+| s390x | `s390x-linux-gnu-g++` | IBM z196, big-endian |
+
+The Makefile detects the compiler target. Native builds go in the repository
+root. Cross builds go in `build/<cpu>/` and use the portable CPU flags in
+both modes. Use `BUILD_DIR` to keep different toolchains for the same CPU
+separate, or `-B` to rebuild after switching flags or compilers.
+
+On x86-64, each command builds both modes with the corresponding Linux
+cross-compiler.
+
+```sh
+make CXX=aarch64-linux-gnu-g++ all bare-metal
+make CXX=powerpc64le-linux-gnu-g++ all bare-metal
+make CXX=s390x-linux-gnu-g++ all bare-metal
+```
+
+The standard build needs zlib for the target architecture. For the
+self-contained executable alone, omit `all`. Copy `build/<cpu>/raytracer-bare-metal`
+to the target, for example `build/s390x/raytracer-bare-metal` for IBM Z.
+
+**POWER8 compatibility depends on the runtime libraries.** During testing,
+Ubuntu 26.04's ppc64le libc required POWER9 even with `-mcpu=power8`. The
+Debian 12 ppc64le toolchain worked on emulated POWER8. Use a POWER8-compatible
+toolchain for older machines, including when linking statically.
+
 ## Verification
 
 With Python 3 and Pillow installed, run `make test` for CLI validation, PNG
 decoding, and pixel comparisons across formats and thread counts.
 Run `make BARE_METAL=1 test` to exercise the portable executable on a
 compatible host. The same switch works with `make BARE_METAL=1 benchmark`.
+
+To test a cross build on the development machine, set `RUNNER` to a QEMU
+user-mode command. For dynamically linked builds, pass `-L` with the target
+filesystem containing the loader and all libraries, including zlib.
+
+```sh
+make BARE_METAL=1 CXX=aarch64-linux-gnu-g++ RUNNER="qemu-aarch64 -cpu cortex-a53" test
+make BARE_METAL=1 CXX=powerpc64le-linux-gnu-g++ RUNNER="qemu-ppc64le -cpu power9" test
+make BARE_METAL=1 CXX=s390x-linux-gnu-g++ RUNNER="qemu-s390x -cpu qemu" test
+```
+
+The suite compares a 96×54 render against the original x86-64 PPM. Both
+standard and static builds passed the suite on the following Linux targets.
+Use native hardware for performance measurements.
+
+| Target | Compiler | Test environment |
+| --- | --- | --- |
+| x86-64 | GCC 15 | Native |
+| AArch64 | GCC 15 | QEMU Cortex-A53 |
+| ppc64le | GCC 12 | QEMU POWER8 |
+| ppc64le | GCC 15 | QEMU POWER9 |
+| s390x | GCC 12 | QEMU s390x (`qemu` CPU) |
+
+At 1920×1080 with 16 threads and one sample per pixel, the static builds
+produced byte-identical PNGs across all four architectures. The compressed
+PNGs from s390x and x86-64 also matched byte for byte. Both s390x binaries
+targeted z196. The static render used QEMU's `max` CPU model and the
+compressed render used its `qemu` model.
 
 Run `make benchmark` for 1080p timings with
 1, 2, 4, 8, and 16 threads. It measures three whole-process runs per count

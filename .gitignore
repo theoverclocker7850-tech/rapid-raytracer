@@ -1,4 +1,5 @@
 /raytracer
 /raytracer-bare-metal
+/build/
 /*.ppm
 /*.png
