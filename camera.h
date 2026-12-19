@@ -4,10 +4,19 @@
 #include "hittable.h"
 #include "material.h"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <future>
+#include <mutex>
+#include <string>
+#include <vector>
+
 class camera {
   public:
-    double aspect_ratio = 1.0;  // Ratio of image width over height
     int    image_width  = 100;  // Rendered image width in pixel count
+    int    image_height = 100;  // Rendered image height in pixel count
     int    samples_per_pixel = 10;   // Count of random samples for each pixel
     int    max_depth         = 10;
 
@@ -19,28 +28,47 @@ class camera {
     double defocus_angle = 0;  // Variation angle of rays through each pixel
     double focus_dist = 10;    // Distance from camera lookfrom point to plane of perfect focus
 
-    void render(const hittable& world) {
+    void render(const hittable& world, int threads = 1, bool verbose = false) {
         initialize();
 
-        std::cout << "P3\n" << image_width << ' ' << image_height << "\n255\n";
+        // Claim whole rows dynamically. Split short images into smaller batches
+        // so that even a one-row image can keep multiple workers busy.
+        const std::size_t pixels = std::size_t(image_width) * image_height;
+        const auto batch_size = std::clamp<std::size_t>(pixels / threads / 32, 1, image_width);
+        std::vector<std::string> batches((pixels + batch_size - 1) / batch_size);
+        std::atomic<std::size_t> next_batch{0};
+        render_progress progress;
+        auto worker = [&] {
+            while (true) {
+                auto index = next_batch.fetch_add(1, std::memory_order_relaxed);
+                if (index >= batches.size())
+                    return;
 
-        for (int j = 0; j < image_height; j++) {
-            std::clog << "\rScanlines remaining: " << (image_height - j) << ' ' << std::flush;
-            for (int i = 0; i < image_width; i++) {
-                color pixel_color(0,0,0);
-                for (int sample = 0; sample < samples_per_pixel; sample++) {
-                    ray r = get_ray(i, j);
-                    pixel_color += ray_color(r, max_depth, world);
-                }
-                write_color(std::cout, pixel_samples_scale * pixel_color);
+                auto begin = index * batch_size;
+                auto end = std::min(begin + batch_size, pixels);
+                std::uint64_t rays = 0;
+                batches[index] = render_batch(world, begin, end, rays);
+                if (verbose)
+                    progress.update(end - begin, pixels, rays);
             }
-        }
+        };
 
-        std::clog << "\rDone.                 \n";
+        // The calling thread is one of the requested workers.
+        std::vector<std::future<void>> workers;
+        auto worker_count = std::min<std::size_t>(threads, batches.size());
+        for (std::size_t i = 1; i < worker_count; ++i)
+            workers.push_back(std::async(std::launch::async, worker));
+        worker();
+        for (auto& task : workers)
+            task.get();
+
+        std::cout << "P3\n" << image_width << ' ' << image_height << "\n255\n";
+        for (const auto& batch : batches)
+            std::cout << batch;
+        std::cout.flush();
     }
 
   private:
-    int    image_height;   // Rendered image height
     double pixel_samples_scale; // Color scale factor for a sum of pixel samples
     point3 center;         // Camera center
     point3 pixel00_loc;    // Location of pixel 0, 0
@@ -50,10 +78,52 @@ class camera {
     vec3   defocus_disk_u;       // Defocus disk horizontal radius
     vec3   defocus_disk_v;       // Defocus disk vertical radius
 
-    void initialize() {
-        image_height = int(image_width / aspect_ratio);
-        image_height = (image_height < 1) ? 1 : image_height;
+    // Workers only share counters after finishing a batch, never per ray.
+    struct render_progress {
+        using clock = std::chrono::steady_clock;
+        std::mutex mutex;
+        clock::time_point start = clock::now();
+        clock::time_point last_report = start;
+        std::size_t completed = 0;
+        std::uint64_t rays = 0;
+        int next_percent = 5;
 
+        void update(std::size_t count, std::size_t total, std::uint64_t batch_rays) {
+            std::lock_guard<std::mutex> lock(mutex);
+            completed += count;
+            rays += batch_rays;
+            const auto now = clock::now();
+            const int percent = int(100.0 * completed / total);
+            if (percent < next_percent && now - last_report < std::chrono::seconds(1))
+                return;
+
+            const double seconds = std::chrono::duration<double>(now - start).count();
+            const double rate = seconds > 0 ? rays / seconds / 1e9 : 0;
+            std::fprintf(stderr, "%3d%% complete  %.6f GRays/s\n", percent, rate);
+            last_report = now;
+            next_percent = (percent / 5 + 1) * 5;
+        }
+    };
+
+    std::string render_batch(const hittable& world, std::size_t begin, std::size_t end,
+                             std::uint64_t& rays) const {
+        std::string output;
+        output.reserve((end - begin) * 12);  // At most "255 255 255\n" per pixel.
+        for (auto pixel = begin; pixel < end; ++pixel) {
+            int i = pixel % image_width;
+            int j = pixel / image_width;
+            random_state = pixel;
+            color pixel_color(0,0,0);
+            for (int sample = 0; sample < samples_per_pixel; ++sample) {
+                ray r = get_ray(i, j);
+                pixel_color += ray_color(r, max_depth, world, rays);
+            }
+            write_color(output, pixel_samples_scale * pixel_color);
+        }
+        return output;
+    }
+
+    void initialize() {
         pixel_samples_scale = 1.0 / samples_per_pixel;
 
         center = lookfrom;
@@ -116,17 +186,18 @@ class camera {
         return center + (p[0] * defocus_disk_u) + (p[1] * defocus_disk_v);
     }
 
-    color ray_color(const ray& r, int depth, const hittable& world) const {
+    color ray_color(const ray& r, int depth, const hittable& world, std::uint64_t& rays) const {
         // If we've exceeded the ray bounce limit, no more light is gathered.
         if (depth <= 0)
             return color(0,0,0);
+        ++rays;  // Count camera and scattered rays that actually test the scene.
         hit_record rec;
 
         if (world.hit(r, interval(0.001, infinity), rec)) {
             ray scattered;
             color attenuation;
             if (rec.mat->scatter(r, rec, attenuation, scattered))
-                return attenuation * ray_color(scattered, depth-1, world);
+                return attenuation * ray_color(scattered, depth-1, world, rays);
             return color(0,0,0);
         }
 

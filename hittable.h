@@ -9,7 +9,7 @@ class hit_record {
   public:
     point3 p;
     vec3 normal;
-    shared_ptr<material> mat;
+    const material* mat;  // Borrowed from the scene, which outlives all render workers.
     double t;
     bool front_face;
 
