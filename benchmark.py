@@ -1,9 +1,11 @@
-"""Measure whole-process wall time, including formatting the PPM on stdout."""
+"""Measure end-to-end rendering time including PPM formatting."""
 
+import os
 from statistics import median
 import subprocess
 from time import perf_counter
 
+executable = os.environ.get("RAYTRACER", "./raytracer")
 threads = [1, 2, 4, 8, 16]
 times = {n: [] for n in threads}
 print("1920x1080, 2 samples per pixel, 3 runs per thread count", flush=True)
@@ -11,7 +13,7 @@ for trial in range(3):
     for n in threads if trial % 2 == 0 else reversed(threads):
         start = perf_counter()
         subprocess.run(
-            ["./raytracer", "--legacy", "1920", "1080", str(n), "2"],
+            [executable, "--legacy", "1920", "1080", str(n), "2"],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True,
         )
         times[n].append(perf_counter() - start)

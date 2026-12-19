@@ -1,12 +1,15 @@
 """Check the CLI, PNG and PPM output, and rendering across worker counts."""
 
 from hashlib import sha256
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
 from PIL import Image
+
+EXECUTABLE = Path(os.environ.get("RAYTRACER", Path(__file__).with_name("raytracer"))).resolve()
 
 
 class RendererTests(unittest.TestCase):
@@ -16,8 +19,7 @@ class RendererTests(unittest.TestCase):
         self.cwd = Path(workspace.name)
 
     def render(self, *args):
-        executable = Path(__file__).resolve().with_name("raytracer")
-        return subprocess.run([executable, *map(str, args)], cwd=self.cwd, capture_output=True)
+        return subprocess.run([EXECUTABLE, *map(str, args)], cwd=self.cwd, capture_output=True)
 
     def test_reference_render(self):
         # The original x86-64 render fixes the scene and random sample order.
@@ -72,10 +74,10 @@ class RendererTests(unittest.TestCase):
                     self.assertEqual((self.cwd / filename).read_bytes(), reference.stdout)
 
     def test_png_across_batches(self):
-        # Cover split rows, individual pixels, and multiple IDAT chunks.
-        for width, height in [(1, 1), (2053, 1), (1, 513), (400, 300)]:
+        # The filtered scanlines include exact 65,535-byte blocks and one-byte spills.
+        for width, height in [(1, 1), (2053, 1), (1, 513), (28, 771), (21845, 1), (400, 300)]:
             with self.subTest(width=width, height=height):
-                reference = self.render(width, height, 1, 1, "-l")
+                reference = self.render(width, height, 8, 1, "-l")
                 self.assertEqual(reference.returncode, 0, reference.stderr)
                 result = self.render(width, height, 16, 1)
                 self.assertEqual(result.returncode, 0, result.stderr)

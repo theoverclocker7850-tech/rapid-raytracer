@@ -46,13 +46,41 @@ argument evaluation order from changing the scene or the ray paths.
 
 Workers convert samples to the same RGB values for both formats. The calling
 thread writes completed batches in pixel order while the other threads keep
-rendering. For PNG, it compresses RGB rows directly with zlib's fastest
-compression setting. No intermediate PPM file or extra worker is needed.
+rendering. The default build uses zlib's fastest PNG compression setting.
+No intermediate PPM file or extra worker is needed.
+
+## Bare-metal Linux build
+
+Use this build for a minimal Linux installation or to move the executable
+between machines with compatible CPUs. It runs as a Linux userspace program
+and requires a running kernel with thread support.
+
+```sh
+make bare-metal
+./raytracer-bare-metal -v 1920 1080 16 8
+```
+
+`make BARE_METAL=1` selects the same build. It leaves the native `raytracer`
+executable untouched. Copy just `raytracer-bare-metal` to the target machine.
+
+- Build with a Linux C++11 toolchain that provides static C and C++ runtimes
+  and POSIX threads. The binary is statically linked by default. Neither
+  building nor running it requires zlib, Python, or Pillow.
+- The CLI, threading, and output formats are the same. PNG files use
+  uncompressed DEFLATE blocks to avoid a zlib dependency. A 1080p PNG takes
+  about 6.2 MB. The RGB values retain the same 8-bit precision.
+
+If your toolchain only provides shared runtimes, use
+`make -B bare-metal BARE_LDFLAGS=`. That executable requires the matching
+shared libraries on the target.
 
 ## Verification
 
 With Python 3 and Pillow installed, run `make test` for CLI validation, PNG
 decoding, and pixel comparisons across formats and thread counts.
+Run `make BARE_METAL=1 test` to exercise the portable executable on a
+compatible host. The same switch works with `make BARE_METAL=1 benchmark`.
+
 Run `make benchmark` for 1080p timings with
 1, 2, 4, 8, and 16 threads. It measures three whole-process runs per count
 at two samples per pixel, with legacy output redirected to the null device. This
